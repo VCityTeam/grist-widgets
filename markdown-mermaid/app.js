@@ -13,26 +13,15 @@ md.use(markdownitFootnote)
 md.use(mdItPluginAlert.alert)
 
 const editor = document.getElementById('editor')
-const canvas = document.getElementById('canvas')
 const element = document.getElementById('diagram')
 const errorDiv = document.getElementById('error')
 const editorContainer = document.getElementById('editor-container')
 const toggleEditorButton = document.getElementById('toggle-editor')
 
-let scale = 1
-let translateX = 10
-let translateY = 10
-let isDragging = false
-let startX, startY
-
 const MARKDOWN_COLUMN = 'markdown'
 
 let currentColumn = MARKDOWN_COLUMN
 let currentRecordId = null
-
-function updateTransform() {
-  element.style.transform = `translate(${translateX}px, ${translateY}px) scale(${scale})`
-}
 
 // --- Editor minimize/expand ---
 function setEditorMinimized(minimized) {
@@ -47,31 +36,58 @@ toggleEditorButton.addEventListener('click', () => {
 // Start with the editor minimized so the rendered canvas gets the initial focus.
 setEditorMinimized(true)
 
-// --- Zoom & Pan ---
-canvas.addEventListener(
-  'wheel',
-  (e) => {
-    e.preventDefault()
-    scale += e.deltaY < 0 ? 0.1 : -0.1
-    scale = Math.max(0.1, Math.min(scale, 5))
-    updateTransform()
-  },
-  { passive: false },
-)
+// --- Zoom & Pan (per diagram) ---
+// Wraps a rendered Mermaid SVG in a fixed-width window: the wheel zooms toward
+// the cursor, dragging pans, and double-click resets the view.
+function makeViewport(svg) {
+  const viewport = document.createElement('div')
+  viewport.className = 'mermaid-viewport'
+  viewport.appendChild(svg)
 
-canvas.addEventListener('mousedown', (e) => {
-  if (e.button !== 0) return
-  isDragging = true
-  startX = e.clientX - translateX
-  startY = e.clientY - translateY
-})
-window.addEventListener('mousemove', (e) => {
-  if (!isDragging) return
-  translateX = e.clientX - startX
-  translateY = e.clientY - startY
-  updateTransform()
-})
-window.addEventListener('mouseup', () => (isDragging = false))
+  let scale = 1
+  let x = 0
+  let y = 0
+  let drag = null
+  const update = () => {
+    svg.style.transform = `translate(${x}px, ${y}px) scale(${scale})`
+  }
+
+  viewport.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault()
+      const next = Math.max(0.1, Math.min(scale * (e.deltaY < 0 ? 1.1 : 1 / 1.1), 5))
+      const rect = viewport.getBoundingClientRect()
+      const px = e.clientX - rect.left
+      const py = e.clientY - rect.top
+      // Keep the point under the cursor fixed while zooming.
+      x = px - ((px - x) * next) / scale
+      y = py - ((py - y) * next) / scale
+      scale = next
+      update()
+    },
+    { passive: false },
+  )
+  viewport.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return
+    drag = { x: e.clientX - x, y: e.clientY - y }
+    viewport.setPointerCapture(e.pointerId)
+  })
+  viewport.addEventListener('pointermove', (e) => {
+    if (!drag) return
+    x = e.clientX - drag.x
+    y = e.clientY - drag.y
+    update()
+  })
+  viewport.addEventListener('pointerup', () => (drag = null))
+  viewport.addEventListener('dblclick', () => {
+    scale = 1
+    x = y = 0
+    update()
+  })
+
+  return viewport
+}
 
 // --- Markdown + Mermaid rendering engine ---
 async function renderMermaidBlocks(container) {
@@ -88,7 +104,7 @@ async function renderMermaidBlocks(container) {
       const { svg } = await mermaid.render(uniqueId, code)
       const wrapper = document.createElement('div')
       wrapper.innerHTML = svg
-      target.replaceWith(wrapper.firstElementChild)
+      target.replaceWith(makeViewport(wrapper.firstElementChild))
     } catch (err) {
       // Leave the source code block displayed (with an error style) instead of clearing it,
       // which avoids the screen flickering while the user is typing.
@@ -121,7 +137,6 @@ async function renderContent(text) {
 
   // Step 2: Replace each mermaid block with its rendered SVG
   const errors = await renderMermaidBlocks(element)
-  updateTransform()
 
   if (errors.length > 0) {
     errorDiv.innerText = errors.join('\n\n')

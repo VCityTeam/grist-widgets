@@ -67,12 +67,7 @@
       #canvas {
         flex: 1;
         height: 100%;
-        cursor: grab;
-        position: relative;
-        overflow: hidden;
-      }
-      #canvas:active {
-        cursor: grabbing;
+        overflow: auto;
       }
       #canvas table {
         border-collapse: collapse;
@@ -86,12 +81,27 @@
         border-bottom-style: solid;
       }
       #diagram {
-        position: absolute;
-        transform-origin: 0 0;
-        user-select: none;
         max-width: 900px;
         padding: 20px;
         box-sizing: border-box;
+      }
+      /* Fixed-width window around each Mermaid diagram; the SVG inside is
+         zoomed/panned with a CSS transform and cropped by overflow: hidden. */
+      .mermaid-viewport {
+        width: 100%;
+        overflow: hidden;
+        border: 1px solid;
+        border-radius: 4px;
+        cursor: grab;
+        user-select: none;
+        touch-action: none;
+      }
+      .mermaid-viewport:active {
+        cursor: grabbing;
+      }
+      .mermaid-viewport > svg {
+        display: block;
+        transform-origin: 0 0;
       }
       #diagram pre.mermaid-error {
         border: 1px solid;
@@ -100,10 +110,9 @@
         white-space: pre-wrap;
       }
       #error {
-        position: absolute;
+        position: sticky;
         bottom: 10px;
-        left: 10px;
-        right: 10px;
+        margin: 10px;
         padding: 10px;
         border-radius: 4px;
         font-family: monospace;
@@ -129,8 +138,8 @@
     </div>
 
     <div id="canvas">
-      <div id="error"></div>
       <div id="diagram"></div>
+      <div id="error"></div>
     </div>
   </body>
 </html>
