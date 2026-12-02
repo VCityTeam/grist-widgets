@@ -88,6 +88,7 @@
       /* Fixed-width window around each Mermaid diagram; the SVG inside is
          zoomed/panned with a CSS transform and cropped by overflow: hidden. */
       .mermaid-viewport {
+        position: relative;
         width: 100%;
         overflow: hidden;
         border: 1px solid;
@@ -102,6 +103,24 @@
       .mermaid-viewport > svg {
         display: block;
         transform-origin: 0 0;
+      }
+      .mermaid-download {
+        position: absolute;
+        top: 4px;
+        right: 4px;
+        display: flex;
+        gap: 4px;
+        opacity: 0.4;
+        transition: opacity 0.15s;
+      }
+      .mermaid-viewport:hover .mermaid-download,
+      .mermaid-download:focus-within {
+        opacity: 1;
+      }
+      .mermaid-download button {
+        font-size: 12px;
+        padding: 2px 6px;
+        cursor: pointer;
       }
       #diagram pre.mermaid-error {
         border: 1px solid;

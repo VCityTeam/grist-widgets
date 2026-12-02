@@ -43,6 +43,7 @@ function makeViewport(svg) {
   const viewport = document.createElement('div')
   viewport.className = 'mermaid-viewport'
   viewport.appendChild(svg)
+  viewport.appendChild(makeDownloadMenu(svg))
 
   let scale = 1
   let x = 0
@@ -87,6 +88,86 @@ function makeViewport(svg) {
   })
 
   return viewport
+}
+
+// --- Download (SVG / PNG) ---
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+// Returns a standalone copy of the rendered SVG (without the viewport's
+// zoom/pan transform) plus its natural pixel size taken from the viewBox.
+function standaloneSvg(svg) {
+  const clone = svg.cloneNode(true)
+  const vb = svg.viewBox.baseVal
+  const width = vb && vb.width ? vb.width : svg.getBoundingClientRect().width
+  const height = vb && vb.height ? vb.height : svg.getBoundingClientRect().height
+  clone.style.transform = ''
+  clone.style.maxWidth = ''
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+  clone.setAttribute('width', width)
+  clone.setAttribute('height', height)
+  return { source: new XMLSerializer().serializeToString(clone), width, height }
+}
+
+function downloadSvg(svg, name) {
+  const { source } = standaloneSvg(svg)
+  downloadBlob(new Blob([source], { type: 'image/svg+xml;charset=utf-8' }), `${name}.svg`)
+}
+
+async function downloadPng(svg, name) {
+  const { source, width, height } = standaloneSvg(svg)
+  const scale = 2 // render at 2x for a sharper image
+  const img = new Image()
+  img.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(source)))
+  await img.decode()
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.ceil(width * scale)
+  canvas.height = Math.ceil(height * scale)
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
+  if (!blob) throw new Error('PNG export failed')
+  downloadBlob(blob, `${name}.png`)
+}
+
+function makeDownloadMenu(svg) {
+  const menu = document.createElement('div')
+  menu.className = 'mermaid-download'
+  // Keep clicks from starting a pan or resetting the view.
+  for (const type of ['pointerdown', 'dblclick', 'wheel']) {
+    menu.addEventListener(type, (e) => e.stopPropagation(), { passive: true })
+  }
+  const name = 'diagram'
+  for (const [label, fn] of [
+    ['SVG', downloadSvg],
+    ['PNG', downloadPng],
+  ]) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = `⤓ ${label}`
+    button.title = `Download diagram as ${label}`
+    button.addEventListener('click', async () => {
+      try {
+        await fn(svg, name)
+      } catch (err) {
+        console.error('Download error:', err)
+        errorDiv.innerText = `Download failed: ${err.message || err}`
+        errorDiv.style.display = 'block'
+      }
+    })
+    menu.appendChild(button)
+  }
+  return menu
 }
 
 // --- Markdown + Mermaid rendering engine ---
