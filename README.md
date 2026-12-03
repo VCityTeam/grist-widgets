@@ -1,6 +1,6 @@
 # Grist Widgets
 
-There are many [custom Grist widgets](https://support.getgrist.com/widget-custom/) without licenses or from unreliable sources. This repo exists purely to provide stable, FOSS, widgets for use within VCity projects.
+There are many [custom Grist widgets](https://support.getgrist.com/widget-custom/) without licenses or from unreliable sources. This repo exists purely to provide stable, FOSS, widgets for use within VCity and PEPR-VDBI projects.
 
 ## Widgets
 
