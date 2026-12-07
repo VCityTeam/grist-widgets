@@ -201,7 +201,96 @@ async function renderMermaidBlocks(container) {
   return errors
 }
 
+// --- Attachment embeds (```pdf blocks) ---
+// Grist's download endpoint sends Content-Disposition: attachment and the token
+// expires, so files are fetched and shown from blob: URLs, never from the API URL.
+const MIME_TYPES = { pdf: 'application/pdf' }
+
+let tokenPromise = null
+let tokenExpiry = 0
+
+function getToken() {
+  if (!tokenPromise || Date.now() >= tokenExpiry) {
+    const promise = grist.docApi.getAccessToken({ readOnly: true }).then((info) => {
+      tokenExpiry = Date.now() + info.ttlMsecs - 30_000
+      return info
+    })
+    tokenPromise = promise
+    promise.catch(() => {
+      if (tokenPromise === promise) tokenPromise = null
+    })
+  }
+  return tokenPromise
+}
+
+// Attachment content never changes for a given id: cache for the whole session
+// (object URLs are intentionally never revoked).
+const attachmentCache = new Map()
+
+function loadAttachment(id, mimeType) {
+  const key = `${id}:${mimeType}`
+  if (!attachmentCache.has(key)) {
+    const promise = (async () => {
+      const { token, baseUrl } = await getToken()
+      const res = await fetch(`${baseUrl}/attachments/${id}/download?auth=${token}`)
+      if (!res.ok) throw new Error(`attachment ${id}: HTTP ${res.status}`)
+      const blob = new Blob([await res.blob()], { type: mimeType })
+      return { blob, objectUrl: URL.createObjectURL(blob) }
+    })()
+    attachmentCache.set(key, promise)
+    promise.catch(() => attachmentCache.delete(key))
+  }
+  return attachmentCache.get(key)
+}
+
+function renderPdf(entry, el, id) {
+  const iframe = document.createElement('iframe')
+  iframe.className = 'pdf-viewer'
+  iframe.title = `PDF attachment ${id}`
+  iframe.src = entry.objectUrl
+  el.appendChild(iframe)
+}
+
+const ATTACHMENT_RENDERERS = { pdf: renderPdf }
+
+// Incremented on every renderContent so that slow attachment loads from an
+// outdated render don't replace blocks in the newer document.
+let renderGeneration = 0
+
+async function renderAttachmentBlocks(container, generation) {
+  const errors = []
+  const codeBlocks = [...container.querySelectorAll('code.language-pdf')]
+
+  await Promise.all(
+    codeBlocks.map(async (codeBlock) => {
+      const type = 'pdf'
+      const target = codeBlock.closest('pre') || codeBlock
+      const text = codeBlock.textContent.trim()
+      try {
+        if (!/^\d+$/.test(text)) {
+          throw new Error(`expected an attachment id, got "${text}"`)
+        }
+        const id = Number(text)
+        const entry = await loadAttachment(id, MIME_TYPES[type])
+        if (generation !== renderGeneration) return
+
+        const wrapper = document.createElement('div')
+        wrapper.className = 'file-embed'
+        ATTACHMENT_RENDERERS[type](entry, wrapper, id)
+        target.replaceWith(wrapper)
+      } catch (err) {
+        if (generation !== renderGeneration) return
+        target.classList.add('embed-error')
+        errors.push(`${type} ${text}: ${err.message || err}`)
+      }
+    }),
+  )
+
+  return errors
+}
+
 async function renderContent(text) {
+  const generation = ++renderGeneration
   // ALWAYS hide the error at the start of a new render attempt
   errorDiv.style.display = 'none'
   errorDiv.innerText = ''
@@ -217,7 +306,12 @@ async function renderContent(text) {
   element.innerHTML = DOMPurify.sanitize(md.render(text))
 
   // Step 2: Replace each mermaid block with its rendered SVG
-  const errors = await renderMermaidBlocks(element)
+  const [mermaidErrors, attachmentErrors] = await Promise.all([
+    renderMermaidBlocks(element),
+    renderAttachmentBlocks(element, generation),
+  ])
+  if (generation !== renderGeneration) return
+  const errors = [...mermaidErrors, ...attachmentErrors]
 
   if (errors.length > 0) {
     errorDiv.innerText = errors.join('\n\n')
@@ -226,11 +320,13 @@ async function renderContent(text) {
 }
 
 // --- Input and saving ---
+let renderTimer = null
 editor.addEventListener('input', (e) => {
   const code = e.target.value
 
-  // Visual render
-  renderContent(code)
+  // Visual render, debounced so embedded iframes aren't recreated per keystroke
+  clearTimeout(renderTimer)
+  renderTimer = setTimeout(() => renderContent(code), 300)
 
   // Save to Grist
   if (currentRecordId) {
@@ -255,12 +351,15 @@ function loadRecord(record, column) {
   if (document.activeElement !== editor) {
     const code = record[column] || ''
     editor.value = code
+    clearTimeout(renderTimer)
     renderContent(code)
   }
 }
 
 grist.ready({
-  requiredAccess: 'read table',
+  // 'full' is needed for grist.docApi.getAccessToken(), used to download
+  // attachments for ```pdf embeds.
+  requiredAccess: 'full',
   // Declaring the required column lets Grist link it correctly
   // (cell selection, mapping in the configuration panel).
   columns: [{ name: MARKDOWN_COLUMN, title: 'Markdown', type: 'Text' }],
