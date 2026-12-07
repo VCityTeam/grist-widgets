@@ -6,7 +6,7 @@ mermaid.initialize({
   theme: 'default',
 })
 
-// html: true preserves marked's previous behavior of passing raw HTML through;
+// html: true passes raw HTML in the Markdown through to the output;
 // DOMPurify below sanitizes the result since that reopens script/HTML injection.
 const md = markdownit({ html: true, linkify: true })
 md.use(markdownitFootnote)
