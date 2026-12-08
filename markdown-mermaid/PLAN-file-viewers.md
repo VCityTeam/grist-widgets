@@ -1,6 +1,6 @@
 # Plan: ` ```pdf ` and ` ```docx ` viewers for Grist attachments
 
-Status: **Phases 0–4 done in code, plus PDF via pdf.js (prints correctly in real Grist, in Zen and Chrome). Phase 4 (PDF text layer) passed its stubbed test, and the user reports the printed PDFs look good. Next: the rest of its real-Grist check (see "Phase 4 result"), then the Docs step.** The DOCX embedded-font issue is deferred: see "Open issues (out of scope for now)" at the end.
+Status: **Phases 0–4 done in code, plus PDF via pdf.js (prints correctly in real Grist, in Zen and Chrome). Phase 4 (PDF text layer) passed its stubbed test, and its real-Grist check, as reported by the user: print, drag-select and paste, Ctrl+F and alignment after resizing, the last three in Zen and Brave. Left to check: a rotated or landscape page, and text in the printed PDF. Then the Docs step.** The DOCX embedded-font issue is deferred: see "Open issues (out of scope for now)" at the end.
 
 ## Phase 4 result
 
@@ -19,12 +19,13 @@ Status: **Phases 0–4 done in code, plus PDF via pdf.js (prints correctly in re
   - Five fast `input` events then a re-render: `getTextContent` stays at 5 calls (one per page), each file is fetched once, `pdf_viewer.css` is fetched once, the token is requested once, and the layers are still aligned.
   - **Print keeps the text layer.** In print media the `.textLayer` is still shown and matches its image within 1 px, and the page shadow is gone. `page.pdf()` put each of the 5 PDF pages on its own sheet (7 sheets in all, with the intro paragraph and trailing text). Extracting the printed PDF's text with pdf.js gives each PDF page's text on its own sheet: the printed PDF is image plus invisible, selectable text, like an OCR'd scan. This was checked in Chromium only. Whether Firefox (Zen) keeps `color: transparent` text in its printed PDF is part of the real-Grist check below.
 - **Real-Grist print check passed**, as reported by the user: the printed PDFs look good, after the switch to CSS-only scaling. Which browsers were tested wasn't recorded.
-- **Not yet checked: real Grist, in Zen and Chrome**, per the plan's Tests:
+- **Real-Grist screen checks passed in Zen (Firefox-based) and Brave (Chromium-based)**, as reported by the user:
   - Drag-select and paste.
-  - Ctrl+F finding text inside the widget iframe and shadow root, and scrolling the 80vh box to it.
-  - Alignment after resizing the widget.
-  - Selecting and searching text in the printed PDF in both browsers, if not already covered by the print check above.
-  - A rotated or landscape page.
+  - Ctrl+F finds text inside the PDF.
+  - Alignment holds after resizing the widget.
+- **Not yet checked in real Grist:**
+  - A rotated or landscape page. The stubbed test covered both.
+  - Selecting and searching text in the printed PDF, if the print check above didn't cover it. Do it in Zen especially: it's the open question of whether Firefox keeps `color: transparent` text in its printed PDF.
 
 ## PDF via pdf.js (replaces the iframe)
 
