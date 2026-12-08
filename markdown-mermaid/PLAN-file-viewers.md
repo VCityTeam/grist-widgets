@@ -1,6 +1,45 @@
 # Plan: ` ```pdf ` and ` ```docx ` viewers for Grist attachments
 
-Status: **Phase 0 and Phase 1 done (tested); Phase 2 and Phase 3 (print) not started**.
+Status: **Phases 0–3 done, plus PDF via pdf.js (prints correctly in real Grist, in Zen and Chrome). Next: Phase 4, the PDF text layer.** Still open: the Chrome DOCX embedded-font check (Phase 2).
+
+## PDF via pdf.js (replaces the iframe)
+
+- **Why.** An `<iframe>` can't print the embedded PDF (Phase 3 printed a `[PDF attachment <id>]` placeholder). Now `renderPdf` rasterizes each page with pdf.js (`pdfjs-dist@6.5.438`, ESM, loaded with a dynamic `import()` on the first ` ```pdf ` block) and inserts the pages as plain `<img class="pdf-page">` elements in a `.pdf-viewer` box. They print like the rest of the document.
+- **Details.**
+  - Pages are rendered one at a time at `PDF_RENDER_SCALE` 2.5 (~180 dpi) on a white canvas, and saved as PNG `blob:` URLs.
+  - `pdfPagesCache` keeps them by attachment id for the session, so re-renders while typing reuse them. The `img` `width`/`height` attributes are the PDF page's natural CSS size.
+  - The exact version pin matters: pdf.js refuses to run if the API and worker versions differ.
+  - The worker is cross-origin: pdf.js wraps it in a `blob:` module worker itself.
+- **Screen.** A scrolling gray box (max 80vh) of page images with shadows. There's a "⤓ Download" button, like DOCX, since there's no native viewer toolbar anymore.
+- **Print.** The box loses its height limit and styling. Each page is `max-width: 100%; max-height: 100vh` (aspect ratio kept) and `break-inside: avoid`, and each page after the first gets `break-before: page`. The `.print-only` placeholder is gone.
+- **Trade-offs vs the native viewer.**
+  - The text can't be selected or searched (pdf.js's `TextLayer` could add that later).
+  - Links and form fields aren't active, and there's no built-in zoom.
+  - Very long PDFs cost memory, since every page is a ~180 dpi PNG.
+- **Stubbed test passed** (Playwright/Chromium):
+  - A 3-page A4 PDF and a landscape one render as 3 + 1 images.
+  - An invalid file shows `Invalid PDF structure.` and a 404 shows `HTTP 404`, in `#error`, with their source blocks kept.
+  - DOCX and Mermaid still render.
+  - Typing doesn't refetch anything, and the token is requested once.
+  - `page.pdf()` printed 6 A4 pages, each PDF page on its own sheet at full width.
+- **Real-Grist print check passed in Zen and Chrome**, as reported by the user: PDF pages print in full, one per sheet.
+
+## Phase 3 result
+
+- Implemented as planned: `@media print` block in `index.html`; `renderPdf` adds a `.print-only.pdf-print-placeholder` (`[PDF attachment <id>]`); `renderDocx` adds a `<style>` (`DOCX_PRINT_STYLE`) inside the shadow root and passes docx-preview's `hideWrapperOnPrint: true`, which drops the gray wrapper, padding and page shadows in print.
+- docx-preview sets each `section.docx`'s width, min-height and padding inline from the Word page size, so the shadow-root print rules use `!important` to let it fill the printed page. With `ignoreLastRenderedPageBreak: true`, docx-preview starts a new section at every explicit page break, page-break-before paragraph and section break (continuous ones included). The print rule `section.docx + section.docx { break-before: page }` keeps those breaks, matching the on-screen pages.
+- `.mermaid-viewport > svg` uses `max-width: 100%` **without** `!important`: Mermaid sets an inline `max-width` equal to the diagram's natural width, and overriding it blew small diagrams up to full page width.
+- Stubbed test (Playwright/Chromium, `emulateMedia print` + `page.pdf`, A4) passed on a long document with a 3×-zoomed/panned Mermaid diagram, a `pdf` and a 2-page `docx`. It printed 4 pages. In print, `#canvas` has `overflow: visible`; the editor, `#error`, and the diagram and docx download buttons are hidden; the PDF iframe is hidden and its placeholder shown (hidden on screen); the SVG has no transform and prints at natural size; the docx wrapper has no background or shadow, and the docx's second section has `break-before: page`; long `pre` blocks wrap.
+- Real-Grist test passed in Zen (Firefox-based), as reported by the user: Grist's print-widget button prints the widget's own document, so the `@media print` rules apply.
+- Real-Grist print check also passed in Chrome, as reported by the user (with the pdf.js PDF rendering). **Still to do:** the Phase 2 Chrome DOCX recheck (embedded fonts in the shadow root).
+
+## Phase 2 result
+
+- Tested successfully in a real Grist document with a real `.docx`, as reported by the user, in Zen (Firefox-based). Not yet checked in Chrome: recheck there during Phase 3's real-Grist test, especially embedded fonts (see below).
+- docx-preview pinned to `@0.4` (latest 0.4.1; global `docx`, needs the global `JSZip` from `jszip@3`).
+- Stubbed test passed: the `.docx-viewer` shadow root contains the text; the `https:` link gets `target=_blank rel=noopener noreferrer`, and a `javascript:` link loses its `href`; ⤓ Download saves `attachment-<id>.docx`; error blocks and Mermaid behave as before; after several fast `input` events each file is fetched once and the token is requested once.
+- Fixed a Phase 1 bug: concurrent `getToken()` calls made one token request each while the first was pending (`tokenExpiry` was still 0). The expiry is now `Infinity` while a request is in flight.
+- Known limitation, not hit in the real-Grist test: Chrome ignores `@font-face` rules declared inside a shadow root, so fonts embedded in a `.docx` may fall back to system fonts.
 
 ## Phase 0 result
 
@@ -27,7 +66,7 @@ Let a Markdown cell embed a PDF or Word file that is stored as a **Grist attachm
 ```
 ````
 
-- **PDF**: shown with the browser's native viewer in an `<iframe>` with a `blob:` URL.
+- **PDF**: originally shown with the browser's native viewer in an `<iframe>` with a `blob:` URL; now rendered to page images with pdf.js (see "PDF via pdf.js" above).
 - **DOCX**: rendered to HTML in the browser with [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) (Apache-2.0).
 - **PDF** has no custom download button: the browser's PDF viewer already has one. **DOCX** embeds get a "⤓ Download" button (`.file-download`) that saves the file, reusing the existing `downloadBlob()`, since the rendered HTML has no download control.
 
@@ -157,6 +196,61 @@ So the print engine sees a single viewport-sized box whose overflow is scrolled 
    - Verify it in a real Grist document, in Chrome and Firefox, with a document longer than 3 pages that includes a zoomed Mermaid diagram.
    - If Grist's print button sizes the iframe instead of printing its document, record what happens here and decide how to proceed before going further.
 
+## Phase 4: PDF text layer
+
+**Goal.** Make the text of a PDF embed selectable, copyable and findable with the browser's Ctrl+F, as in a PDF viewer. The pages stay the cached PNG images. pdf.js's `TextLayer` lays invisible (`color: transparent`), absolutely positioned `<span>`s over each image, exactly where the text sits on the page.
+
+Out of scope: links and form fields (pdf.js's `AnnotationLayer`), and a custom search UI. Add them later if needed.
+
+### How pdf.js v6's `TextLayer` works (checked in `pdfjs-dist@6.5.438`)
+
+- **API.** `new pdfjs.TextLayer({ textContentSource, container, viewport }).render()` returns a promise.
+  - `textContentSource` is either the `TextContent` object returned by `page.getTextContent()` or a stream. A plain object works, so it can be cached.
+  - The text is measured with a canvas, not in the DOM.
+- **Sizing comes from CSS variables, not pixels.**
+  - The constructor calls `setLayerDimensions(container, viewport)`, which sets the container's `width`/`height` to `round(down, var(--total-scale-factor) * <pageWidth>px, var(--scale-round-x))` (and the same for height).
+  - Each span's `font-size` is `calc(var(--total-scale-factor) * …)`.
+  - So the page wrapper must set:
+    - `--total-scale-factor`: displayed CSS px per PDF point.
+    - `--scale-round-x` and `--scale-round-y`: `1px`. pdf.js only sets them under `.pdfViewer .page`; without them `round()` is invalid and the layer has no size.
+  - `viewport` must be a real `PageViewport`, since `setLayerDimensions` checks `instanceof`. Keep `page.getViewport({ scale: 1 })` in the page cache; `PageViewport` isn't exported, so it can't be rebuilt later.
+- **CSS.** The `.textLayer` rules (transparent absolute spans, `font-size`/`transform` formulas, `::selection`, `.endOfContent`, rotation through `data-main-rotation`) live in `web/pdf_viewer.css`. That file is 169 KB, and it also has global rules (`:root` variables, `.dialog`, `.toggle-button`, `.messageBar`, …) that could restyle the Markdown document.
+
+### Design
+
+1. **Shadow root per PDF viewer**, like DOCX: `.pdf-viewer` gets `attachShadow({ mode: 'open' })`.
+   - Inside it, add `<link rel="stylesheet" href="${PDFJS_URL}/web/pdf_viewer.css">`, pinned to the same exact version as the JS. The CSS variable contract changes between majors (`--scale-factor` became `--total-scale-factor`), so don't copy the rules by hand.
+   - The shadow root keeps `pdf_viewer.css` from reaching the Markdown document.
+   - The viewer's screen and print styles move into a `<style>` inside the shadow root (`PDF_VIEWER_STYLE`). The outer `@media print` rules don't apply inside it, as with `DOCX_PRINT_STYLE`. The outer `.pdf-viewer` keeps only its box: border, 80vh scroll, and in print, no limit.
+2. **Page markup.** Each page becomes `<div class="pdf-page">`, with `position: relative` and the existing width and print rules, containing:
+   - the `<img>` (`display: block; width: 100%; height: auto`);
+   - `<div class="textLayer">`, rendered by `TextLayer`, followed by a `<div class="endOfContent">`. That's what pdf.js's viewer appends: it keeps a drag selection from jumping to the end of the document.
+3. **Cache text with the images.** In `loadPdfPages`, also store `textContent: await page.getTextContent()` and `viewport: page.getViewport({ scale: 1 })` for each page, before `page.cleanup()`. Re-renders while typing then never parse the PDF again.
+4. **Scale factor.** A single `ResizeObserver` on the viewer sets, for each page, `--total-scale-factor = img.clientWidth / viewport.width`. The `scale: 1` viewport is in PDF points. Set it once synchronously after insertion, so the layer is correct before the first resize event.
+   - CSS-only alternative, no JS: `container-type: inline-size` on `.pdf-page` and `--total-scale-factor: tan(atan2(100cqw, <width>px))`. It would also scale correctly in print, but it's a trick; use it only if the observer proves fragile.
+5. **Rendering cost.** Rendering a `TextLayer` creates one span per text run, which is expensive on long PDFs if it's repeated on every debounced re-render.
+   - Render each page's layer once per attachment id into a detached element, and cache it in the same page entry (or a sibling `Map`).
+   - On each render, insert `layer.cloneNode(true)`.
+   - Check that rendering into a detached container works. If it doesn't, render on first insertion and cache the result.
+6. **Print.** Hide `.textLayer` in print, inside the shadow root's print style. `ResizeObserver` doesn't run for the print layout, so the layer would be misaligned, and the images already carry the visible text.
+   - Possible later upgrade: with the CSS-only scale (alternative in step 4), keep the layer in print so the printed PDF has selectable text.
+7. **Errors.** Treat a failing `getTextContent()` as non-fatal: show the page images without a text layer and `console.warn`, rather than turning the whole embed into an error block. Scanned PDFs simply have no text.
+
+### Tests
+
+- **Stubbed (Playwright).** Use a PDF with known text: Chromium's `page.pdf()` of an HTML page, as in the earlier tests. Check:
+  - Each `.pdf-page` has a `.textLayer` with spans that contain the text.
+  - The layer's bounding box matches the image's, at two viewport widths (resize, then re-check).
+  - Selecting a span range (`Range` + `getSelection()`) and reading `toString()` returns the page text.
+  - In print media, `.textLayer` is hidden and `page.pdf()` still gives one PDF page per sheet.
+  - Re-rendering while typing doesn't call `getTextContent()` again.
+- **Real Grist, Zen and Chrome.**
+  - Drag-select text on a page and paste it elsewhere.
+  - Ctrl+F finds text inside the PDF. That means searching into the widget iframe and the shadow root, and scrolling the 80vh box to the hit.
+  - The highlight lines up with the image after resizing the widget.
+  - Printing still works.
+  - Try a rotated or landscape page.
+
 ## Testing
 
 Follow CLAUDE.md's "quick check" approach (Playwright, with `grist-plugin-api.js` stubbed) plus a real Grist check.
@@ -185,6 +279,7 @@ Follow CLAUDE.md's "quick check" approach (Playwright, with `grist-plugin-api.js
   - `renderAttachmentBlocks` / `renderPdf` / `renderDocx`.
   - The token and attachment caches and why `blob:` URLs are used.
   - The shadow root, the render generation and the debounce.
-  - The print stylesheet, and that PDF embeds print as a placeholder.
+  - The print stylesheet, and that PDF embeds print as images, one page per sheet.
+  - pdf.js (exact version pin, lazy import, page-image cache) and the text layer (shadow root with `pdf_viewer.css`, `--total-scale-factor`, hidden in print).
 - **README.md**: mention PDF/DOCX attachment embeds in the Markdown+Mermaid line. Explain how to find an attachment id: add a formula column `$MyAttachments.id` next to the attachments column. Check this in a real document; the exact formula may need adjusting.
 - Delete this plan file.

@@ -13,6 +13,8 @@
       href="https://cdn.jsdelivr.net/npm/@mdit/plugin-alert@2/alert.css"
     />
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jszip@3/dist/jszip.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/docx-preview@0.4/dist/docx-preview.min.js"></script>
 
     <style>
       html,
@@ -117,7 +119,8 @@
       .mermaid-download:focus-within {
         opacity: 1;
       }
-      .mermaid-download button {
+      .mermaid-download button,
+      .file-download {
         font-size: 12px;
         padding: 2px 6px;
         cursor: pointer;
@@ -127,9 +130,31 @@
         margin: 1em 0;
       }
       .pdf-viewer {
+        max-height: 80vh;
+        overflow: auto;
+        border: 1px solid #ccc;
+        background: #eee;
+        padding: 8px;
+        box-sizing: border-box;
+      }
+      .pdf-page {
         display: block;
-        width: 100%;
-        height: 80vh;
+        max-width: 100%;
+        height: auto;
+        margin: 0 auto 8px;
+        background: white;
+        box-shadow: 0 0 4px rgba(0, 0, 0, 0.3);
+      }
+      .pdf-page:last-child {
+        margin-bottom: 0;
+      }
+      .file-download {
+        display: block;
+        margin: 0 0 4px auto;
+      }
+      .docx-viewer {
+        max-height: 80vh;
+        overflow: auto;
         border: 1px solid #ccc;
       }
       #diagram pre.mermaid-error,
@@ -150,6 +175,76 @@
         display: none;
         z-index: 10;
         border: 1px solid;
+      }
+
+      /* Print the whole rendered document across as many pages as needed:
+         undo the viewport-sized, scrolling screen layout and hide screen-only UI. */
+      @media print {
+        html,
+        body {
+          height: auto;
+          overflow: visible;
+          display: block;
+        }
+        #canvas {
+          height: auto;
+          overflow: visible;
+        }
+        #diagram {
+          max-width: none;
+          padding: 0;
+        }
+        #editor-container,
+        #error,
+        .mermaid-download,
+        .file-download {
+          display: none !important;
+        }
+        /* Print diagrams at their natural size, whatever the zoom/pan. */
+        .mermaid-viewport {
+          overflow: visible;
+          border: none;
+          break-inside: avoid;
+        }
+        .mermaid-viewport > svg {
+          transform: none !important;
+          max-width: 100%;
+          height: auto;
+        }
+        /* PDF embeds: one PDF page per printed page, scaled to fit it. */
+        .pdf-viewer {
+          max-height: none;
+          overflow: visible;
+          border: none;
+          background: none;
+          padding: 0;
+        }
+        .pdf-page {
+          width: auto;
+          max-height: 100vh;
+          margin: 0 auto;
+          box-shadow: none;
+          break-inside: avoid;
+        }
+        .pdf-page + .pdf-page {
+          break-before: page;
+        }
+        /* docx-preview's own print rules live in its shadow root (renderDocx). */
+        .docx-viewer {
+          max-height: none;
+          overflow: visible;
+          border: none;
+        }
+        #diagram pre {
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+        }
+        #diagram pre,
+        #diagram img,
+        #diagram blockquote,
+        #diagram tr {
+          break-inside: avoid;
+        }
       }
     </style>
   </head>
