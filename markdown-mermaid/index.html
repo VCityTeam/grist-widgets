@@ -71,21 +71,62 @@
         height: 100%;
         overflow: auto;
       }
-      #canvas table {
-        border-collapse: collapse;
-      }
-      #canvas th {
-        border-bottom-width: medium;
-        border-bottom-style: solid;
-      }
-      #canvas td {
-        border-bottom-width: thin;
-        border-bottom-style: solid;
-      }
       #diagram {
         max-width: 900px;
-        padding: 20px;
+        padding: 10px 20px;
         box-sizing: border-box;
+        line-height: 1.4;
+      }
+      #diagram > :first-child {
+        margin-top: 0;
+      }
+      /* Rendered Markdown, following gristlabs/grist-widget's markdown widget. */
+      #diagram code {
+        background-color: #dfe9ff;
+        padding: 0 4px;
+        border-radius: 4px;
+        color: black;
+      }
+      #diagram pre {
+        background-color: #eef3ff;
+        padding: 8px;
+        border-radius: 4px;
+        overflow-x: auto;
+      }
+      #diagram pre code {
+        background-color: unset;
+        padding: unset;
+        border-radius: unset;
+      }
+      #diagram blockquote {
+        border-left: 4px solid #ddd;
+        margin: 0;
+        padding: 0 1rem;
+        color: #666;
+      }
+      #diagram hr {
+        margin-top: 2rem;
+        margin-bottom: 2rem;
+      }
+      #diagram table {
+        margin: 2rem 0;
+        border-spacing: 0;
+        border: 1px solid lightgrey;
+        border-left: none;
+        border-top: none;
+      }
+      #diagram th,
+      #diagram td {
+        border: 1px solid lightgrey;
+        padding: 0.5rem 1rem;
+        border-right: none;
+        border-bottom: none;
+      }
+      #diagram th:empty,
+      #diagram td:empty {
+        height: 0px;
+        padding: 0px;
+        border-top: none;
       }
       /* Fixed-width window around each Mermaid diagram; the SVG inside is
          zoomed/panned with a CSS transform and cropped by overflow: hidden. */
