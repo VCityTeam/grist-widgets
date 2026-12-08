@@ -1,6 +1,30 @@
 # Plan: ` ```pdf ` and ` ```docx ` viewers for Grist attachments
 
-Status: **Phases 0–3 done, plus PDF via pdf.js (prints correctly in real Grist, in Zen and Chrome). Next: Phase 4, the PDF text layer.** Still open: the Chrome DOCX embedded-font check (Phase 2).
+Status: **Phases 0–4 done in code, plus PDF via pdf.js (prints correctly in real Grist, in Zen and Chrome). Phase 4 (PDF text layer) passed its stubbed test, and the user reports the printed PDFs look good. Next: the rest of its real-Grist check (see "Phase 4 result"), then the Docs step.** The DOCX embedded-font issue is deferred: see "Open issues (out of scope for now)" at the end.
+
+## Phase 4 result
+
+- **Implemented as designed**, with these differences from the plan:
+  - **`pdf_viewer.css` is a shared constructable stylesheet, not a `<link>`.** `loadTextLayerSheet()` fetches it once, parses it into a `CSSStyleSheet` (`baseURL` set to the CDN file), and every viewer's shadow root adopts it (`adoptedStyleSheets`). A `<link>` per viewer would reparse 169 KB on every debounced re-render, and would briefly show the spans as visible black text until it loaded. If the CSS fails to load, the viewer shows the page images without a text layer and logs a `console.warn`.
+  - **The text content isn't kept.** Each page's layer is rendered once, into a detached `div.textLayer` (this works: pdf.js measures text with its own canvas, not the DOM), and cached in the page entry. The entry also keeps `pointWidth` (the page width in PDF points) instead of the `PageViewport`, which is only needed to render the layer.
+  - **Scale factor: CSS only (the plan's step 4 alternative), not a `ResizeObserver`.** Each `.pdf-page` is a size container (`container-type: inline-size`) and sets `--total-scale-factor: tan(atan2(100cqw, <page width in pt>px))` inline. The text layer then follows the page width on screen and in the print layout alike, with no script. The first version used a `ResizeObserver`, which doesn't run for the print layout, so the layer had to be hidden in print. The user then reported that the printed PDF had no selectable text, which is why it was switched.
+  - **Selection and copy, as in pdf.js's `TextLayerBuilder`.** `mousedown` adds `.selecting` to the layer (which moves `.endOfContent`), and a one-shot `pointerup` removes it. A `copy` listener on the shadow root puts only `text/plain` on the clipboard. Otherwise the transparent spans' HTML would paste as invisible text into rich editors.
+  - Pages without text (`items.length === 0`) get no layer. A failing `getTextContent()` logs a `console.warn` and also gives no layer.
+- **Page markup.** `<div class="pdf-page">` contains the `<img>` and the cloned `.textLayer`. Its inline `--page-width` (natural size in px), `--page-aspect` and `--total-scale-factor` set its size: `width: min(100%, var(--page-width))` on screen, and `min(100%, (100vh - 2px) * var(--page-aspect))` in print. That's one PDF page per sheet, as large as fits. The 2px matter: at exactly 100vh, rounding pushed a full-height page's image to the next sheet and left its text layer behind on an otherwise blank sheet. The page layout and print rules moved from `index.html` into `PDF_VIEWER_STYLE`, in the shadow root. The outer `.pdf-viewer` keeps only its box (border, 80vh scroll, gray background), and in print, no limit.
+- **Stubbed test passed** (Playwright/Chromium, unminified pdf.js served in place of `pdf.min.mjs` to count `getTextContent` calls). It used a 2-page A4 PDF, an A4 landscape one, an A5 one patched with `/Rotate 90`, an A6 one with no text, and a 404:
+  - Every page with text has a `.textLayer` with its `.endOfContent`, and the spans contain the page text. The no-text page has no layer, and the 404 is still reported in `#error`.
+  - The layer's box matches the image's within 1 px at viewport widths 1200 and 600, rotated page included. The spans shrink with the page.
+  - `pdf_viewer.css` doesn't leak: its `:root` variables are absent from the document, and no `.textLayer` exists outside the shadow roots.
+  - A `setBaseAndExtent` selection across page 1's spans gives `"Hello Phase Four selectable text\nAnother line here"`. A `copy` event yields `text/plain` only.
+  - Five fast `input` events then a re-render: `getTextContent` stays at 5 calls (one per page), each file is fetched once, `pdf_viewer.css` is fetched once, the token is requested once, and the layers are still aligned.
+  - **Print keeps the text layer.** In print media the `.textLayer` is still shown and matches its image within 1 px, and the page shadow is gone. `page.pdf()` put each of the 5 PDF pages on its own sheet (7 sheets in all, with the intro paragraph and trailing text). Extracting the printed PDF's text with pdf.js gives each PDF page's text on its own sheet: the printed PDF is image plus invisible, selectable text, like an OCR'd scan. This was checked in Chromium only. Whether Firefox (Zen) keeps `color: transparent` text in its printed PDF is part of the real-Grist check below.
+- **Real-Grist print check passed**, as reported by the user: the printed PDFs look good, after the switch to CSS-only scaling. Which browsers were tested wasn't recorded.
+- **Not yet checked: real Grist, in Zen and Chrome**, per the plan's Tests:
+  - Drag-select and paste.
+  - Ctrl+F finding text inside the widget iframe and shadow root, and scrolling the 80vh box to it.
+  - Alignment after resizing the widget.
+  - Selecting and searching text in the printed PDF in both browsers, if not already covered by the print check above.
+  - A rotated or landscape page.
 
 ## PDF via pdf.js (replaces the iframe)
 
@@ -31,7 +55,7 @@ Status: **Phases 0–3 done, plus PDF via pdf.js (prints correctly in real Grist
 - `.mermaid-viewport > svg` uses `max-width: 100%` **without** `!important`: Mermaid sets an inline `max-width` equal to the diagram's natural width, and overriding it blew small diagrams up to full page width.
 - Stubbed test (Playwright/Chromium, `emulateMedia print` + `page.pdf`, A4) passed on a long document with a 3×-zoomed/panned Mermaid diagram, a `pdf` and a 2-page `docx`. It printed 4 pages. In print, `#canvas` has `overflow: visible`; the editor, `#error`, and the diagram and docx download buttons are hidden; the PDF iframe is hidden and its placeholder shown (hidden on screen); the SVG has no transform and prints at natural size; the docx wrapper has no background or shadow, and the docx's second section has `break-before: page`; long `pre` blocks wrap.
 - Real-Grist test passed in Zen (Firefox-based), as reported by the user: Grist's print-widget button prints the widget's own document, so the `@media print` rules apply.
-- Real-Grist print check also passed in Chrome, as reported by the user (with the pdf.js PDF rendering). **Still to do:** the Phase 2 Chrome DOCX recheck (embedded fonts in the shadow root).
+- Real-Grist print check also passed in Chrome, as reported by the user (with the pdf.js PDF rendering). The Phase 2 Chrome DOCX embedded-font recheck is deferred: see "Open issues" at the end.
 
 ## Phase 2 result
 
@@ -280,6 +304,10 @@ Follow CLAUDE.md's "quick check" approach (Playwright, with `grist-plugin-api.js
   - The token and attachment caches and why `blob:` URLs are used.
   - The shadow root, the render generation and the debounce.
   - The print stylesheet, and that PDF embeds print as images, one page per sheet.
-  - pdf.js (exact version pin, lazy import, page-image cache) and the text layer (shadow root with `pdf_viewer.css`, `--total-scale-factor`, hidden in print).
+  - pdf.js (exact version pin, lazy import, page-image cache) and the text layer (shadow root with `pdf_viewer.css`, CSS-only `--total-scale-factor` via container units, kept in print so the printed PDF has selectable text).
 - **README.md**: mention PDF/DOCX attachment embeds in the Markdown+Mermaid line. Explain how to find an attachment id: add a formula column `$MyAttachments.id` next to the attachments column. Check this in a real document; the exact formula may need adjusting.
 - Delete this plan file.
+
+## Open issues (out of scope for now)
+
+- **DOCX embedded fonts in Chrome.** Chrome ignores `@font-face` rules declared inside a shadow root, and docx-preview declares a `.docx`'s embedded fonts there (its style container is inside the `.docx-viewer` shadow root). In Chrome, text in those fonts may fall back to system fonts. It was not hit in the Zen real-Grist test, and hasn't been checked in Chrome. Check it with a `.docx` that embeds a font that isn't installed locally. If it shows up, a possible fix is to copy the `@font-face` rules from the shadow root's style container into a `<style>` in the document's `<head>`. Their font-family names come from the file, so they could clash with the page's own fonts.

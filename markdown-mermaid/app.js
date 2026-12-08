@@ -272,9 +272,52 @@ function loadPdfjs() {
   return pdfjsPromise
 }
 
-// Rendered page images, cached by attachment id like the files themselves, so
-// re-renders while typing reuse them (object URLs are never revoked).
+// pdf.js's text layer stylesheet (transparent, absolutely positioned <span>s
+// sized from --total-scale-factor). It's 169 KB with many unrelated rules, so
+// it's only applied inside each PDF viewer's shadow root: fetched and parsed
+// once, then shared by every viewer as an adopted stylesheet.
+let textLayerSheetPromise = null
+
+function loadTextLayerSheet() {
+  if (!textLayerSheetPromise) {
+    textLayerSheetPromise = (async () => {
+      const url = `${PDFJS_URL}/web/pdf_viewer.css`
+      const res = await fetch(url)
+      if (!res.ok) throw new Error(`pdf_viewer.css: HTTP ${res.status}`)
+      const sheet = new CSSStyleSheet({ baseURL: url })
+      return sheet.replace(await res.text())
+    })()
+    textLayerSheetPromise.catch(() => (textLayerSheetPromise = null))
+  }
+  return textLayerSheetPromise
+}
+
+// Rendered page images and text layers, cached by attachment id like the
+// files themselves, so re-renders while typing never parse the PDF again
+// (object URLs are never revoked).
 const pdfPagesCache = new Map()
+
+// Renders a page's text layer once, into a detached element that renderPdf
+// clones. Returns null for a page without text (e.g. scanned) or on failure:
+// the page is then shown without selectable text, not as an error.
+async function renderTextLayer(pdfjs, page, viewport, n) {
+  try {
+    const textContent = await page.getTextContent()
+    if (!textContent.items.length) return null
+    const container = document.createElement('div')
+    container.className = 'textLayer'
+    await new pdfjs.TextLayer({ textContentSource: textContent, container, viewport }).render()
+    // As in pdf.js's viewer: keeps a drag selection past the last line from
+    // jumping to the end of the document.
+    const end = document.createElement('div')
+    end.className = 'endOfContent'
+    container.append(end)
+    return container
+  } catch (err) {
+    console.warn(`PDF page ${n}: no text layer:`, err)
+    return null
+  }
+}
 
 function loadPdfPages(id, blob) {
   if (!pdfPagesCache.has(id)) {
@@ -303,11 +346,17 @@ function loadPdfPages(id, blob) {
           await page.render({ canvas, canvasContext, viewport }).promise
           const png = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
           canvas.width = canvas.height = 0 // free the bitmap now
+          // In PDF points. Must be a real PageViewport (TextLayer checks
+          // instanceof, and the class isn't exported), so it's built here.
+          const pointViewport = page.getViewport({ scale: 1 })
+          const textLayer = await renderTextLayer(pdfjs, page, pointViewport, n)
           page.cleanup()
           pages.push({
             url: URL.createObjectURL(png),
-            width: Math.round((viewport.width / PDF_RENDER_SCALE) * PX_PER_PT),
-            height: Math.round((viewport.height / PDF_RENDER_SCALE) * PX_PER_PT),
+            width: Math.round(pointViewport.width * PX_PER_PT),
+            height: Math.round(pointViewport.height * PX_PER_PT),
+            pointWidth: pointViewport.width,
+            textLayer,
           })
         }
         return pages
@@ -321,21 +370,102 @@ function loadPdfPages(id, blob) {
   return pdfPagesCache.get(id)
 }
 
+// Page layout, inside the viewer's shadow root (the document's styles,
+// @media print included, don't reach it). pdf.js sizes the text layer with
+// round(down, var(--total-scale-factor) * <width>px, var(--scale-round-x)),
+// and only defines --scale-round-x/y for its own viewer.
+// --total-scale-factor (displayed CSS px per PDF point) is set per page in
+// pure CSS, as tan(atan2(100cqw, <page width in pt>px)): each .pdf-page is a
+// size container, so its text layer follows the page width on screen and in
+// the print layout alike, with no script.
+const PDF_VIEWER_STYLE = `
+.pdf-page {
+  position: relative;
+  container-type: inline-size;
+  width: min(100%, var(--page-width));
+  margin: 0 auto 8px;
+  background: white;
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.3);
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+}
+.pdf-page:last-child { margin-bottom: 0; }
+.pdf-page > img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+/* Print: one PDF page per printed page, as large as fits on it (full width,
+   or full height for a page taller than the sheet). The invisible text layer
+   is kept, so the printed PDF has selectable, searchable text. */
+@media print {
+  .pdf-page {
+    /* 2px short of the sheet height: rounding the image height up past it
+       pushes the image to the next sheet but leaves the text layer behind. */
+    width: min(100%, (100vh - 2px) * var(--page-aspect));
+    margin: 0 auto;
+    box-shadow: none;
+    break-inside: avoid;
+  }
+  .pdf-page + .pdf-page { break-before: page; }
+}`
+
+// Copy only plain text, as pdf.js's viewer does: the spans are transparent,
+// so pasting their HTML would paste invisible text.
+function copyPlainText(e) {
+  const text = document.getSelection().toString()
+  if (!text) return
+  e.clipboardData.setData('text/plain', text)
+  e.preventDefault()
+}
+
 async function renderPdf(entry, el, id) {
-  const pages = await loadPdfPages(id, entry.blob)
+  const [pages, sheet] = await Promise.all([
+    loadPdfPages(id, entry.blob),
+    loadTextLayerSheet().catch((err) => {
+      console.warn('PDF text layer disabled:', err)
+      return null
+    }),
+  ])
   const viewer = document.createElement('div')
   viewer.className = 'pdf-viewer'
   viewer.setAttribute('role', 'document')
   viewer.setAttribute('aria-label', `PDF attachment ${id}`)
+  const shadow = viewer.attachShadow({ mode: 'open' })
+  const style = document.createElement('style')
+  style.textContent = PDF_VIEWER_STYLE
+  shadow.append(style)
+  if (sheet) {
+    shadow.adoptedStyleSheets = [sheet]
+    shadow.addEventListener('copy', copyPlainText)
+  }
+
   pages.forEach((p, i) => {
-    const img = document.createElement('img')
-    img.className = 'pdf-page'
-    img.src = p.url
+    const page = document.createElement('div')
+    page.className = 'pdf-page'
     // Natural PDF page size; CSS scales it down to the available width.
+    page.style.setProperty('--page-width', `${p.width}px`)
+    page.style.setProperty('--page-aspect', p.width / p.height)
+    page.style.setProperty('--total-scale-factor', `tan(atan2(100cqw, ${p.pointWidth}px))`)
+    const img = document.createElement('img')
+    img.src = p.url
     img.width = p.width
     img.height = p.height
     img.alt = `PDF attachment ${id}, page ${i + 1} of ${pages.length}`
-    viewer.append(img)
+    page.append(img)
+    if (sheet && p.textLayer) {
+      const layer = p.textLayer.cloneNode(true)
+      // As in pdf.js's viewer, .selecting moves .endOfContent under the
+      // pointer while drag-selecting.
+      layer.addEventListener('mousedown', () => {
+        layer.classList.add('selecting')
+        document.addEventListener('pointerup', () => layer.classList.remove('selecting'), {
+          once: true,
+        })
+      })
+      page.append(layer)
+    }
+    shadow.append(page)
   })
   el.append(makeFileDownload(entry.blob, `attachment-${id}.pdf`), viewer)
 }

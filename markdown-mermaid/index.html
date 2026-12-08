@@ -129,6 +129,8 @@
         position: relative;
         margin: 1em 0;
       }
+      /* The page layout and text layer styles live in the viewer's shadow
+         root (PDF_VIEWER_STYLE in app.js). */
       .pdf-viewer {
         max-height: 80vh;
         overflow: auto;
@@ -136,17 +138,6 @@
         background: #eee;
         padding: 8px;
         box-sizing: border-box;
-      }
-      .pdf-page {
-        display: block;
-        max-width: 100%;
-        height: auto;
-        margin: 0 auto 8px;
-        background: white;
-        box-shadow: 0 0 4px rgba(0, 0, 0, 0.3);
-      }
-      .pdf-page:last-child {
-        margin-bottom: 0;
       }
       .file-download {
         display: block;
@@ -211,23 +202,13 @@
           max-width: 100%;
           height: auto;
         }
-        /* PDF embeds: one PDF page per printed page, scaled to fit it. */
+        /* PDF embeds: the page print rules live in the shadow root (renderPdf). */
         .pdf-viewer {
           max-height: none;
           overflow: visible;
           border: none;
           background: none;
           padding: 0;
-        }
-        .pdf-page {
-          width: auto;
-          max-height: 100vh;
-          margin: 0 auto;
-          box-shadow: none;
-          break-inside: avoid;
-        }
-        .pdf-page + .pdf-page {
-          break-before: page;
         }
         /* docx-preview's own print rules live in its shadow root (renderDocx). */
         .docx-viewer {
