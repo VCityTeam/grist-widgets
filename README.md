@@ -4,7 +4,7 @@ There are many [custom Grist widgets](https://support.getgrist.com/widget-custom
 
 ## Widgets
 
-1. [Markdown+Mermaid](/markdown-mermaid) : A simple visualizer widget for [Markdown](https://www.markdownguide.org/) with support for [Mermaid](https://mermaid.ai/), [footnotes](https://github.com/markdown-it/markdown-it-footnote), and [alerts](https://mdit-plugins.github.io/alert.html)
+1. [Markdown+Mermaid](/markdown-mermaid) : A simple visualizer widget for [Markdown](https://www.markdownguide.org/) with support for [Mermaid](https://mermaid.ai/), [footnotes](https://github.com/markdown-it/markdown-it-footnote), [alerts](https://mdit-plugins.github.io/alert.html), and inline viewers for PDF and Word (`.docx`) files stored as attachments in the document (see [Embedding PDF and Word attachments](#embedding-pdf-and-word-attachments-markdownmermaid)). Requires full document access
    - Widget URL to use in Grist: `https://vcityteam.github.io/grist-widgets/markdown-mermaid`
 2. [Geocoding Map](/geocoding-map) : Geocodes an address column using [Nominatim](https://nominatim.org/) (writing back latitude, longitude, OSM type, OSM ID, administration level, address rank, and the matched feature's boundary as GeoJSON) and visualizes the results on a [Leaflet](https://leafletjs.com/) map, either as points or as arbitrary GeoJSON geometry, unlike [gristlabs/grist-widget's map widget](https://github.com/gristlabs/grist-widget/tree/master/map) which only supports points and doesn't geocode
    - Widget URL to use in Grist: `https://vcityteam.github.io/grist-widgets/geocoding-map`
@@ -18,3 +18,23 @@ There are many [custom Grist widgets](https://support.getgrist.com/widget-custom
    - Widget URL to use in Grist: `https://vcityteam.github.io/grist-widgets/api-enseignement-sup`
 7. [Schema ER Diagram](/schema-er-diagram) : Reads the document's table schema (column IDs, headers, and types) and renders it as a [Mermaid](https://mermaid.js.org/) `erDiagram`, for the linked table, any single table, or all tables at once; formula columns are flagged, and the generated Mermaid source can be shown and copied for use in documentation. Requires full document access. Keys and relationships are not drawn yet
    - Widget URL to use in Grist: `https://vcityteam.github.io/grist-widgets/schema-er-diagram`
+
+## Embedding PDF and Word attachments (Markdown+Mermaid)
+
+The Markdown+Mermaid widget can show a PDF or Word (`.docx`) file inline, as long as the file is an attachment in the same Grist document:
+
+1. Upload the file to an [Attachments column](https://support.getgrist.com/col-types/#attachments) in any table.
+2. Find its attachment id: add a formula column next to it, e.g. `$Files.id` (replace `Files` with your attachments column's id). It lists the id of each file in the cell.
+3. In the Markdown cell, write a fenced code block whose language is `pdf` or `docx` and whose only content is that id:
+
+   ````markdown
+   ```pdf
+   12
+   ```
+
+   ```docx
+   13
+   ```
+   ````
+
+Each block is replaced by a viewer of the file with a "⤓ Download" button; PDF text can be selected and searched with Ctrl+F. Both print in full with the rest of the document. Anything other than a single id (a URL, a file name…) is shown as an error. The widget asks for full document access, which Grist needs to let it download attachments.
