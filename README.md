@@ -37,4 +37,17 @@ The Markdown+Mermaid widget can show a PDF or Word (`.docx`) file inline, as lon
    ```
    ````
 
-Each block is replaced by a viewer of the file with a "⤓ Download" button; PDF text can be selected and searched with Ctrl+F. Both print in full with the rest of the document. Anything other than a single id (a URL, a file name…) is shown as an error. The widget asks for full document access, which Grist needs to let it download attachments.
+Each block is replaced by a viewer of the file with a "⤓ Download" button; PDF text can be selected and searched with Ctrl+F. Both print in full with the rest of the document. Anything other than a single id (a URL, a file name…) is shown as an error.
+
+A block can start with an optional frontmatter section, between `---` lines, to customize its viewer. Currently the only option is `height`, the viewer's height on screen (any CSS height such as `400px`, `50vh` or `30em`; a bare number means pixels; the default is up to 80% of the window height). It doesn't affect printing, where the whole file is always printed:
+
+````markdown
+```pdf
+---
+height: 600px
+---
+12
+```
+````
+
+An unknown option or an invalid height is shown as an error. The widget asks for full document access, which Grist needs to let it download attachments.

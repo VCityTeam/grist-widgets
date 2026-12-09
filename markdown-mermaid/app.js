@@ -468,6 +468,7 @@ async function renderPdf(entry, el, id) {
     shadow.append(page)
   })
   el.append(makeFileDownload(entry.blob, `attachment-${id}.pdf`), viewer)
+  return viewer
 }
 
 // Print rules for docx-preview's output. The document's @media print rules
@@ -509,6 +510,7 @@ async function renderDocx(entry, el, id) {
   sanitizeDocxLinks(shadow)
 
   el.append(makeFileDownload(entry.blob, `attachment-${id}.docx`), viewer)
+  return viewer
 }
 
 // Links inside the file are untrusted: keep in-document bookmarks and
@@ -542,6 +544,60 @@ function makeFileDownload(blob, filename) {
 
 const ATTACHMENT_RENDERERS = { pdf: renderPdf, docx: renderDocx }
 
+// An embed block's content is an attachment id, optionally preceded by a
+// frontmatter block of `key: value` lines between `---` fences:
+//
+//   ---
+//   height: 400px
+//   ---
+//   12
+//
+// Only a flat subset of YAML is supported (no nesting, lists or multi-line
+// values); `#` starts a comment line, and values may be quoted.
+const FRONTMATTER = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/
+
+function parseEmbedBlock(text) {
+  const match = FRONTMATTER.exec(text)
+  if (!match) return { body: text, options: {} }
+  const options = {}
+  for (const line of (match[1] || '').split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const pair = /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(trimmed)
+    if (!pair) throw new Error(`invalid frontmatter line "${trimmed}"`)
+    const [, key, raw] = pair
+    options[key.toLowerCase()] = raw.replace(/^(['"])(.*)\1$/, '$2').trim()
+  }
+  return { body: text.slice(match[0].length).trim(), options: parseEmbedOptions(options) }
+}
+
+// Validates the frontmatter keys. Unknown keys are errors, so a typo doesn't
+// silently do nothing.
+function parseEmbedOptions(raw) {
+  const options = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (key === 'height') {
+      // A bare number means pixels; anything else must be a valid CSS height
+      // (e.g. 400px, 50vh, 30em).
+      const height = /^\d+(\.\d+)?$/.test(value) ? `${value}px` : value
+      if (!CSS.supports('height', height)) throw new Error(`invalid height "${value}"`)
+      options.height = height
+    } else {
+      throw new Error(`unknown frontmatter option "${key}"`)
+    }
+  }
+  return options
+}
+
+// Applies the frontmatter options to an embed's scrolling viewer. Print
+// styles undo the height, since the whole file is printed.
+function applyEmbedOptions(viewer, options) {
+  if (options.height) {
+    viewer.style.height = options.height
+    viewer.style.maxHeight = 'none'
+  }
+}
+
 // Incremented on every renderContent so that slow attachment loads from an
 // outdated render don't replace blocks in the newer document.
 let renderGeneration = 0
@@ -555,23 +611,27 @@ async function renderAttachmentBlocks(container, generation) {
       const type = codeBlock.classList.contains('language-pdf') ? 'pdf' : 'docx'
       const target = codeBlock.closest('pre') || codeBlock
       const text = codeBlock.textContent.trim()
+      let label = text
       try {
-        if (!/^\d+$/.test(text)) {
-          throw new Error(`expected an attachment id, got "${text}"`)
+        const { body, options } = parseEmbedBlock(text)
+        label = body
+        if (!/^\d+$/.test(body)) {
+          throw new Error(`expected an attachment id, got "${body}"`)
         }
-        const id = Number(text)
+        const id = Number(body)
         const entry = await loadAttachment(id, MIME_TYPES[type])
         if (generation !== renderGeneration) return
 
         const wrapper = document.createElement('div')
         wrapper.className = 'file-embed'
-        await ATTACHMENT_RENDERERS[type](entry, wrapper, id)
+        const viewer = await ATTACHMENT_RENDERERS[type](entry, wrapper, id)
+        applyEmbedOptions(viewer, options)
         if (generation !== renderGeneration) return
         target.replaceWith(wrapper)
       } catch (err) {
         if (generation !== renderGeneration) return
         target.classList.add('embed-error')
-        errors.push(`${type} ${text}: ${err.message || err}`)
+        errors.push(`${type} ${label}: ${err.message || err}`)
       }
     }),
   )

@@ -245,7 +245,9 @@
         }
         /* PDF embeds: the page print rules live in the shadow root (renderPdf). */
         .pdf-viewer {
-          max-height: none;
+          /* !important: overrides a frontmatter height (inline style). */
+          height: auto !important;
+          max-height: none !important;
           overflow: visible;
           border: none;
           background: none;
@@ -253,7 +255,9 @@
         }
         /* docx-preview's own print rules live in its shadow root (renderDocx). */
         .docx-viewer {
-          max-height: none;
+          /* !important: overrides a frontmatter height (inline style). */
+          height: auto !important;
+          max-height: none !important;
           overflow: visible;
           border: none;
         }
