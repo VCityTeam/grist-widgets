@@ -1,9 +1,43 @@
 // This code is adapted from https://docs.getgrist.com/doc/qnJkZmcudBnq~cAvV7yyj2tZn4q5CD5zpgo to render markdown with Claude
 
-mermaid.initialize({
-  startOnLoad: false,
-  securityLevel: 'loose',
-  theme: 'default',
+// --- Lazy-loaded libraries ---
+// Mermaid, docx-preview and pdf.js are heavy, so each is only loaded the first
+// time a block needs it. lazy() shares the pending load between callers and
+// forgets a failed one, so it's retried on the next render.
+function lazy(load) {
+  let promise = null
+  return () => {
+    if (!promise) {
+      promise = load()
+      promise.catch(() => (promise = null))
+    }
+    return promise
+  }
+}
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script')
+    script.src = src
+    script.onload = resolve
+    script.onerror = () => reject(new Error(`failed to load ${src}`))
+    document.head.append(script)
+  })
+}
+
+const loadMermaid = lazy(async () => {
+  const { default: mermaid } = await import(
+    'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs'
+  )
+  mermaid.initialize({ startOnLoad: false, securityLevel: 'loose', theme: 'default' })
+  return mermaid
+})
+
+// docx-preview's UMD build expects JSZip as a global, so load it first.
+const loadDocx = lazy(async () => {
+  await loadScript('https://cdn.jsdelivr.net/npm/jszip@3/dist/jszip.min.js')
+  await loadScript('https://cdn.jsdelivr.net/npm/docx-preview@0.4/dist/docx-preview.min.js')
+  return window.docx
 })
 
 // html: true passes raw HTML in the Markdown through to the output;
@@ -43,7 +77,6 @@ function makeViewport(svg) {
   const viewport = document.createElement('div')
   viewport.className = 'mermaid-viewport'
   viewport.appendChild(svg)
-  viewport.appendChild(makeDownloadMenu(svg))
 
   let scale = 1
   let x = 0
@@ -90,90 +123,19 @@ function makeViewport(svg) {
   return viewport
 }
 
-// --- Download (SVG / PNG) ---
-function downloadBlob(blob, filename) {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
-
-// Returns a standalone copy of the rendered SVG (without the viewport's
-// zoom/pan transform) plus its natural pixel size taken from the viewBox.
-function standaloneSvg(svg) {
-  const clone = svg.cloneNode(true)
-  const vb = svg.viewBox.baseVal
-  const width = vb && vb.width ? vb.width : svg.getBoundingClientRect().width
-  const height = vb && vb.height ? vb.height : svg.getBoundingClientRect().height
-  clone.style.transform = ''
-  clone.style.maxWidth = ''
-  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
-  clone.setAttribute('width', width)
-  clone.setAttribute('height', height)
-  return { source: new XMLSerializer().serializeToString(clone), width, height }
-}
-
-function downloadSvg(svg, name) {
-  const { source } = standaloneSvg(svg)
-  downloadBlob(new Blob([source], { type: 'image/svg+xml;charset=utf-8' }), `${name}.svg`)
-}
-
-async function downloadPng(svg, name) {
-  const { source, width, height } = standaloneSvg(svg)
-  const scale = 2 // render at 2x for a sharper image
-  const img = new Image()
-  img.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(source)))
-  await img.decode()
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.ceil(width * scale)
-  canvas.height = Math.ceil(height * scale)
-  const ctx = canvas.getContext('2d')
-  ctx.fillStyle = '#fff'
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
-  if (!blob) throw new Error('PNG export failed')
-  downloadBlob(blob, `${name}.png`)
-}
-
-function makeDownloadMenu(svg) {
-  const menu = document.createElement('div')
-  menu.className = 'mermaid-download'
-  // Keep clicks from starting a pan or resetting the view.
-  for (const type of ['pointerdown', 'dblclick', 'wheel']) {
-    menu.addEventListener(type, (e) => e.stopPropagation(), { passive: true })
-  }
-  const name = 'diagram'
-  for (const [label, fn] of [
-    ['SVG', downloadSvg],
-    ['PNG', downloadPng],
-  ]) {
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.textContent = `⤓ ${label}`
-    button.title = `Download diagram as ${label}`
-    button.addEventListener('click', async () => {
-      try {
-        await fn(svg, name)
-      } catch (err) {
-        console.error('Download error:', err)
-        errorDiv.innerText = `Download failed: ${err.message || err}`
-        errorDiv.style.display = 'block'
-      }
-    })
-    menu.appendChild(button)
-  }
-  return menu
-}
-
 // --- Markdown + Mermaid rendering engine ---
 async function renderMermaidBlocks(container) {
   const errors = []
   const codeBlocks = container.querySelectorAll('code.language-mermaid')
+  if (!codeBlocks.length) return errors
+
+  let mermaid
+  try {
+    mermaid = await loadMermaid()
+  } catch (err) {
+    codeBlocks.forEach((c) => (c.closest('pre') || c).classList.add('mermaid-error'))
+    return [err.message || String(err)]
+  }
 
   let i = 0
   for (const codeBlock of codeBlocks) {
@@ -204,47 +166,22 @@ async function renderMermaidBlocks(container) {
 // --- Attachment embeds (```pdf / ```docx blocks) ---
 // Grist's download endpoint sends Content-Disposition: attachment and the token
 // expires, so files are fetched once and rendered from the downloaded Blob.
-const MIME_TYPES = {
-  pdf: 'application/pdf',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-}
-
-let tokenPromise = null
-let tokenExpiry = 0
-
-function getToken() {
-  if (!tokenPromise || Date.now() >= tokenExpiry) {
-    // Share the pending request with concurrent callers until it resolves.
-    tokenExpiry = Infinity
-    const promise = grist.docApi.getAccessToken({ readOnly: true }).then((info) => {
-      tokenExpiry = Date.now() + info.ttlMsecs - 30_000
-      return info
-    })
-    tokenPromise = promise
-    promise.catch(() => {
-      if (tokenPromise === promise) tokenPromise = null
-    })
-  }
-  return tokenPromise
-}
-
-// Attachment content never changes for a given id: cache for the whole session.
+// Attachment content never changes for a given id: cache for the whole session
+// (so a fresh token per fetch costs at most one request per attachment).
 const attachmentCache = new Map()
 
-function loadAttachment(id, mimeType) {
-  const key = `${id}:${mimeType}`
-  if (!attachmentCache.has(key)) {
+function loadAttachment(id) {
+  if (!attachmentCache.has(id)) {
     const promise = (async () => {
-      const { token, baseUrl } = await getToken()
+      const { token, baseUrl } = await grist.docApi.getAccessToken({ readOnly: true })
       const res = await fetch(`${baseUrl}/attachments/${id}/download?auth=${token}`)
       if (!res.ok) throw new Error(`attachment ${id}: HTTP ${res.status}`)
-      const blob = new Blob([await res.blob()], { type: mimeType })
-      return { blob }
+      return res.blob()
     })()
-    attachmentCache.set(key, promise)
-    promise.catch(() => attachmentCache.delete(key))
+    attachmentCache.set(id, promise)
+    promise.catch(() => attachmentCache.delete(id))
   }
-  return attachmentCache.get(key)
+  return attachmentCache.get(id)
 }
 
 // PDFs are rasterized page by page with pdf.js into plain <img> elements, part
@@ -258,39 +195,24 @@ const PDF_RENDER_SCALE = 2.5
 // CSS px per PDF point.
 const PX_PER_PT = 96 / 72
 
-let pdfjsPromise = null
-
-function loadPdfjs() {
-  if (!pdfjsPromise) {
-    pdfjsPromise = import(`${PDFJS_URL}/build/pdf.min.mjs`).then((pdfjs) => {
-      // Cross-origin worker: pdf.js wraps it in a blob: module worker itself.
-      pdfjs.GlobalWorkerOptions.workerSrc = `${PDFJS_URL}/build/pdf.worker.min.mjs`
-      return pdfjs
-    })
-    pdfjsPromise.catch(() => (pdfjsPromise = null))
-  }
-  return pdfjsPromise
-}
+const loadPdfjs = lazy(async () => {
+  const pdfjs = await import(`${PDFJS_URL}/build/pdf.min.mjs`)
+  // Cross-origin worker: pdf.js wraps it in a blob: module worker itself.
+  pdfjs.GlobalWorkerOptions.workerSrc = `${PDFJS_URL}/build/pdf.worker.min.mjs`
+  return pdfjs
+})
 
 // pdf.js's text layer stylesheet (transparent, absolutely positioned <span>s
 // sized from --total-scale-factor). It's 169 KB with many unrelated rules, so
 // it's only applied inside each PDF viewer's shadow root: fetched and parsed
 // once, then shared by every viewer as an adopted stylesheet.
-let textLayerSheetPromise = null
-
-function loadTextLayerSheet() {
-  if (!textLayerSheetPromise) {
-    textLayerSheetPromise = (async () => {
-      const url = `${PDFJS_URL}/web/pdf_viewer.css`
-      const res = await fetch(url)
-      if (!res.ok) throw new Error(`pdf_viewer.css: HTTP ${res.status}`)
-      const sheet = new CSSStyleSheet({ baseURL: url })
-      return sheet.replace(await res.text())
-    })()
-    textLayerSheetPromise.catch(() => (textLayerSheetPromise = null))
-  }
-  return textLayerSheetPromise
-}
+const loadTextLayerSheet = lazy(async () => {
+  const url = `${PDFJS_URL}/web/pdf_viewer.css`
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`pdf_viewer.css: HTTP ${res.status}`)
+  const sheet = new CSSStyleSheet({ baseURL: url })
+  return sheet.replace(await res.text())
+})
 
 // Rendered page images and text layers, cached by attachment id like the
 // files themselves, so re-renders while typing never parse the PDF again
@@ -419,9 +341,9 @@ function copyPlainText(e) {
   e.preventDefault()
 }
 
-async function renderPdf(entry, el, id) {
+async function renderPdf(blob, id) {
   const [pages, sheet] = await Promise.all([
-    loadPdfPages(id, entry.blob),
+    loadPdfPages(id, blob),
     loadTextLayerSheet().catch((err) => {
       console.warn('PDF text layer disabled:', err)
       return null
@@ -467,15 +389,19 @@ async function renderPdf(entry, el, id) {
     }
     shadow.append(page)
   })
-  el.append(makeFileDownload(entry.blob, `attachment-${id}.pdf`), viewer)
   return viewer
 }
 
-// Print rules for docx-preview's output. The document's @media print rules
-// don't reach into the shadow root. Each <section> is one page on screen,
-// sized from the Word page size with inline styles: in print, let it fill the
-// printed page width instead, and start each one on a new page.
-const DOCX_PRINT_STYLE = `
+// Styles for docx-preview's output, inside its shadow root. Selectors from the
+// document don't reach in, but inherited properties do: reset the rendered
+// Markdown's line-height (#diagram) so paragraphs without explicit spacing
+// keep the browser default, as docx-preview expects.
+// The document's @media print rules don't reach in either. Each <section> is
+// one page on screen, sized from the Word page size with inline styles: in
+// print, let it fill the printed page width instead, and start each one on a
+// new page.
+const DOCX_VIEWER_STYLE = `
+:host { line-height: normal; }
 @media print {
   section.docx {
     width: auto !important;
@@ -490,17 +416,18 @@ const DOCX_PRINT_STYLE = `
 
 // Rendered inside a shadow root so the <style> tags docx-preview injects
 // don't restyle the Markdown document around it.
-async function renderDocx(entry, el, id) {
+async function renderDocx(blob) {
+  const docx = await loadDocx()
   const viewer = document.createElement('div')
   viewer.className = 'docx-viewer'
   const shadow = viewer.attachShadow({ mode: 'open' })
   const styleContainer = document.createElement('div')
   const body = document.createElement('div')
-  const printStyle = document.createElement('style')
-  printStyle.textContent = DOCX_PRINT_STYLE
-  shadow.append(styleContainer, printStyle, body)
+  const style = document.createElement('style')
+  style.textContent = DOCX_VIEWER_STYLE
+  shadow.append(styleContainer, style, body)
 
-  await docx.renderAsync(entry.blob, body, styleContainer, {
+  await docx.renderAsync(blob, body, styleContainer, {
     className: 'docx',
     inWrapper: true,
     ignoreLastRenderedPageBreak: true,
@@ -509,7 +436,6 @@ async function renderDocx(entry, el, id) {
   })
   sanitizeDocxLinks(shadow)
 
-  el.append(makeFileDownload(entry.blob, `attachment-${id}.docx`), viewer)
   return viewer
 }
 
@@ -530,16 +456,6 @@ function sanitizeDocxLinks(root) {
       a.removeAttribute('href')
     }
   }
-}
-
-function makeFileDownload(blob, filename) {
-  const button = document.createElement('button')
-  button.type = 'button'
-  button.className = 'file-download'
-  button.textContent = '⤓ Download'
-  button.title = `Download ${filename}`
-  button.addEventListener('click', () => downloadBlob(blob, filename))
-  return button
 }
 
 const ATTACHMENT_RENDERERS = { pdf: renderPdf, docx: renderDocx }
@@ -619,15 +535,13 @@ async function renderAttachmentBlocks(container, generation) {
           throw new Error(`expected an attachment id, got "${body}"`)
         }
         const id = Number(body)
-        const entry = await loadAttachment(id, MIME_TYPES[type])
+        const blob = await loadAttachment(id)
         if (generation !== renderGeneration) return
 
-        const wrapper = document.createElement('div')
-        wrapper.className = 'file-embed'
-        const viewer = await ATTACHMENT_RENDERERS[type](entry, wrapper, id)
+        const viewer = await ATTACHMENT_RENDERERS[type](blob, id)
         applyEmbedOptions(viewer, options)
         if (generation !== renderGeneration) return
-        target.replaceWith(wrapper)
+        target.replaceWith(viewer)
       } catch (err) {
         if (generation !== renderGeneration) return
         target.classList.add('embed-error')

@@ -4,7 +4,6 @@
   <head>
     <meta charset="UTF-8" />
     <script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/markdown-it@14/dist/markdown-it.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/markdown-it-footnote@4/dist/markdown-it-footnote.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@mdit/plugin-alert@2/dist/cdn.umd.min.js"></script>
@@ -13,8 +12,6 @@
       href="https://cdn.jsdelivr.net/npm/@mdit/plugin-alert@2/alert.css"
     />
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/jszip@3/dist/jszip.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/docx-preview@0.4/dist/docx-preview.min.js"></script>
 
     <style>
       html,
@@ -147,27 +144,8 @@
         display: block;
         transform-origin: 0 0;
       }
-      .mermaid-download {
-        position: absolute;
-        top: 4px;
-        right: 4px;
-        display: flex;
-        gap: 4px;
-        opacity: 0.4;
-        transition: opacity 0.15s;
-      }
-      .mermaid-viewport:hover .mermaid-download,
-      .mermaid-download:focus-within {
-        opacity: 1;
-      }
-      .mermaid-download button,
-      .file-download {
-        font-size: 12px;
-        padding: 2px 6px;
-        cursor: pointer;
-      }
-      .file-embed {
-        position: relative;
+      .pdf-viewer,
+      .docx-viewer {
         margin: 1em 0;
       }
       /* The page layout and text layer styles live in the viewer's shadow
@@ -179,10 +157,6 @@
         background: #eee;
         padding: 8px;
         box-sizing: border-box;
-      }
-      .file-download {
-        display: block;
-        margin: 0 0 4px auto;
       }
       .docx-viewer {
         max-height: 80vh;
@@ -227,9 +201,7 @@
           padding: 0;
         }
         #editor-container,
-        #error,
-        .mermaid-download,
-        .file-download {
+        #error {
           display: none !important;
         }
         /* Print diagrams at their natural size, whatever the zoom/pan. */
