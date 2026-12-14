@@ -1,5 +1,8 @@
 # Grist Widgets
 
+[![GitHub Pages](https://github.com/VCityTeam/grist-widgets/actions/workflows/static.yml/badge.svg)](https://github.com/VCityTeam/grist-widgets/actions/workflows/static.yml)
+[![CodeQL Advanced](https://github.com/VCityTeam/grist-widgets/actions/workflows/codeql.yml/badge.svg)](https://github.com/VCityTeam/grist-widgets/actions/workflows/codeql.yml)
+
 There are many [custom Grist widgets](https://support.getgrist.com/widget-custom/) without licenses or from unreliable sources. This repo exists purely to provide stable, FOSS, widgets for use within VCity and PEPR-VDBI projects.
 
 ## Widgets
