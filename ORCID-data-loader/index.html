@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- Only ORCID can be contacted, so the API key can't be sent elsewhere.
+         'unsafe-eval' is required by grist-plugin-api.js. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' https://docs.getgrist.com 'unsafe-eval'; style-src 'unsafe-inline'; connect-src https://pub.orcid.org; base-uri 'none'; form-action 'none'"
+    />
+    <title>ORCID Data Loader</title>
+    <script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
+
+    <style>
+      body {
+        margin: 0;
+        padding: 12px;
+        font-family: sans-serif;
+        font-size: 13px;
+      }
+      h1 {
+        font-size: 15px;
+        margin: 0 0 10px 0;
+      }
+      #controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin: 10px 0;
+      }
+      button {
+        font-size: 13px;
+        padding: 6px 12px;
+        cursor: pointer;
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.6;
+      }
+      details {
+        margin-bottom: 12px;
+      }
+      summary {
+        cursor: pointer;
+      }
+      #api-key {
+        box-sizing: border-box;
+        width: 100%;
+        margin-top: 8px;
+        padding: 4px 8px;
+      }
+      .hint {
+        font-size: 12px;
+        color: #666;
+      }
+      #fields {
+        border-collapse: collapse;
+        width: 100%;
+        margin-bottom: 12px;
+      }
+      #fields th,
+      #fields td {
+        border: 1px solid #ccc;
+        padding: 4px 8px;
+        text-align: left;
+        white-space: pre-line;
+        overflow-wrap: anywhere;
+      }
+      #fields th {
+        font-weight: normal;
+        color: #666;
+        width: 35%;
+      }
+      #works {
+        max-height: 300px;
+        overflow-y: auto;
+        margin: 8px 0 0 0;
+        padding-left: 20px;
+      }
+      #works li {
+        margin-bottom: 8px;
+        overflow-wrap: anywhere;
+      }
+      #log {
+        font-family: monospace;
+        font-size: 11px;
+        color: #666;
+        border-top: 1px solid #ccc;
+        padding-top: 8px;
+        max-height: 200px;
+        overflow-y: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>ORCID Data Loader</h1>
+
+    <details>
+      <summary>API key (optional)</summary>
+      <input
+        type="password"
+        id="api-key"
+        aria-label="ORCID API access token"
+        placeholder="ORCID access token"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <p class="hint">
+        Leave empty for anonymous requests (up to 25,000 reads per day). The key
+        is never saved: it is forgotten when this widget reloads. It is sent to
+        ORCID in the request URL, so it is visible in the browser's network
+        tools.
+      </p>
+    </details>
+
+    <div>ORCID: <strong id="orcid">—</strong></div>
+    <div id="controls">
+      <button id="fetch-row" disabled>Fetch this row</button>
+      <button id="fetch-checked" disabled>Fetch checked rows (0)</button>
+    </div>
+    <table id="fields">
+      <tbody></tbody>
+    </table>
+    <details open>
+      <summary>Works (<span id="works-count">0</span>)</summary>
+      <ul id="works"></ul>
+    </details>
+    <div id="log" role="log" aria-label="Request log"></div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

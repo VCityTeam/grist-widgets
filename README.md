@@ -21,6 +21,8 @@ There are many [custom Grist widgets](https://support.getgrist.com/widget-custom
    - Widget URL to use in Grist: `https://vcityteam.github.io/grist-widgets/api-enseignement-sup`
 7. [Schema ER Diagram](/schema-er-diagram) : Reads the document's table schema (column IDs, headers, and types) and renders it as a [Mermaid](https://mermaid.js.org/) `erDiagram`, for the linked table, any single table, or all tables at once; formula columns are flagged, and the generated Mermaid source can be shown and copied for use in documentation. Requires full document access. Keys and relationships are not drawn yet
    - Widget URL to use in Grist: `https://vcityteam.github.io/grist-widgets/schema-er-diagram`
+8. [ORCID Data Loader](/ORCID-data-loader) : Fetches researchers' public metadata from the [ORCID API](https://info.orcid.org/documentation/features/public-api/) for a column of ORCID iDs and stores it as JSON text in up to two columns: the researcher's record, and the list of their works (publications) with full details; fetches the selected row, or every row checked in an optional boolean column. An API key is optional, and never saved. Requires full document access
+   - Widget URL to use in Grist: `https://vcityteam.github.io/grist-widgets/ORCID-data-loader`
 
 ## Embedding PDF and Word attachments (Markdown+Mermaid)
 
