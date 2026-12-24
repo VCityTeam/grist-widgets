@@ -12,38 +12,14 @@ const WORKS_PER_REQUEST = 100
 const Orcid = 'Orcid'
 const Fetch = 'Fetch'
 
-// Output columns, both optional: JSON stored as text.
-// ORCID's /record response, without its work summaries if WorksJson is mapped
-const RecordJson = 'RecordJson'
-const WorksJson = 'WorksJson' // list of full works, one per publication
-
-// What the panel shows of the selected row, read from its stored RecordJson, in
-// which any part can be null.
-const SUMMARY_FIELDS = [
-  ['Given Names', (r) => r.person?.name?.['given-names']?.value],
-  ['Family Name', (r) => r.person?.name?.['family-name']?.value],
-  ['Emails', (r) => join(r.person?.emails?.email, (e) => e.email)],
-  [
-    'Current Institutions',
-    (r) => join(currentEmployments(r), (e) => e.organization?.name),
-  ],
-  ['Keywords', (r) => join(r.person?.keywords?.keyword, (k) => k.content)],
-  ['Biography', (r) => r.person?.biography?.content],
-  [
-    'ORCID Last Modified',
-    (r) => {
-      const ms = r.history?.['last-modified-date']?.value
-      return ms ? new Date(ms).toLocaleString() : null
-    },
-  ],
-]
+// Output column: a JSON list of full works, one per publication, stored as text.
+const WorksJson = 'WorksJson'
 
 const el = {
   apiKey: document.getElementById('api-key'),
   orcid: document.getElementById('orcid'),
   fetchRow: document.getElementById('fetch-row'),
   fetchChecked: document.getElementById('fetch-checked'),
-  fields: document.querySelector('#fields tbody'),
   worksCount: document.getElementById('works-count'),
   works: document.getElementById('works'),
   log: document.getElementById('log'),
@@ -56,25 +32,6 @@ let writeAccess = false
 let busy = false
 
 // --- ORCID API ---------------------------------------------------------------
-
-// Joins the distinct, non-empty values of a list ("a; b"), or returns null.
-function join(items, getValue) {
-  const values = (items || []).map(getValue).filter(Boolean)
-  return [...new Set(values)].join('; ') || null
-}
-
-function currentEmployments(record) {
-  const groups =
-    record['activities-summary']?.employments?.['affiliation-group'] || []
-  return groups
-    .map((group) => group.summaries?.[0]?.['employment-summary'])
-    .filter((employment) => employment && !employment['end-date'])
-}
-
-// One group per publication, holding one or more versions of it.
-function workGroups(record) {
-  return record['activities-summary']?.works?.group || []
-}
 
 // Accepts a bare ORCID iD or its https://orcid.org/ URL; returns null if invalid.
 function parseOrcid(value) {
@@ -128,13 +85,12 @@ async function fetchJson(path) {
   throw error
 }
 
-// Returns the full works (abstract, citation, contributors...) of a record,
-// which itself only has summaries. For a publication with several versions,
-// keeps the first, which is the researcher's preferred one.
-async function fetchWorks(orcid, record) {
-  const putCodes = workGroups(record).map(
-    (group) => group['work-summary'][0]['put-code'],
-  )
+// Returns the full works (abstract, citation, contributors...) of a researcher:
+// /works only has summaries, grouped by publication. For a publication with
+// several versions, keeps the first, which is the researcher's preferred one.
+async function fetchWorks(orcid) {
+  const { group: groups } = await fetchJson(`${orcid}/works`)
+  const putCodes = groups.map((group) => group['work-summary'][0]['put-code'])
   const works = []
   for (let i = 0; i < putCodes.length; i += WORKS_PER_REQUEST) {
     const batch = putCodes.slice(i, i + WORKS_PER_REQUEST)
@@ -150,17 +106,12 @@ async function fetchWorks(orcid, record) {
 
 // --- Fetching and updating rows ----------------------------------------------
 
-// Fetches each researcher in turn and writes the JSON to their row, once all of
-// it is there. A failed row is logged and keeps its current data.
+// Fetches each researcher's works in turn and writes them to their row, once all
+// are there. A failed row is logged and keeps its current data.
 async function updateRecords(rows) {
   if (busy) {
     return
   }
-  if (!mappings?.[RecordJson] && !mappings?.[WorksJson]) {
-    log('✗ No output column is mapped: map at least one in the widget options')
-    return
-  }
-
   busy = true
   updateButtons()
   let updated = 0
@@ -171,18 +122,11 @@ async function updateRecords(rows) {
       continue
     }
     try {
-      const record = await fetchJson(`${orcid}/record`)
-      const update = {}
-      if (mappings[WorksJson]) {
-        const works = await fetchWorks(orcid, record)
-        update[mappings[WorksJson]] = JSON.stringify(works)
-        // The summaries would duplicate the works, and are most of the size.
-        delete record['activities-summary']?.works
-      }
-      if (mappings[RecordJson]) {
-        update[mappings[RecordJson]] = JSON.stringify(record)
-      }
-      await grist.selectedTable.update({ id: row.id, fields: update })
+      const works = await fetchWorks(orcid)
+      await grist.selectedTable.update({
+        id: row.id,
+        fields: { [mappings[WorksJson]]: JSON.stringify(works) },
+      })
       updated++
       log(`✓ ${orcid}: row ${row.id} updated`)
     } catch (e) {
@@ -283,18 +227,6 @@ function showWorks(json) {
 function showRecord(row) {
   selectedRecord = row
   el.orcid.textContent = row?.[Orcid] || '—'
-  const record = parseJson(row?.[RecordJson])
-  el.fields.replaceChildren(
-    ...SUMMARY_FIELDS.map(([title, get]) => {
-      const tr = document.createElement('tr')
-      const th = document.createElement('th')
-      const td = document.createElement('td')
-      th.textContent = title
-      td.textContent = (record && get(record)) ?? '—'
-      tr.append(th, td)
-      return tr
-    }),
-  )
   showWorks(row?.[WorksJson])
   updateButtons()
 }
@@ -327,8 +259,7 @@ grist.ready({
   columns: [
     { name: Orcid, title: 'ORCID', type: 'Text' },
     { name: Fetch, title: 'Fetch', type: 'Bool', optional: true },
-    { name: RecordJson, title: 'Record (JSON)', type: 'Text', optional: true },
-    { name: WorksJson, title: 'Works (JSON)', type: 'Text', optional: true },
+    { name: WorksJson, title: 'Works (JSON)', type: 'Text' },
   ],
 })
 
