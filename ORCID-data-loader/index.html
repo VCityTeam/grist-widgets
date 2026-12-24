@@ -53,6 +53,9 @@
         font-size: 12px;
         color: #666;
       }
+      #export-bibtex {
+        margin-top: 8px;
+      }
       #works {
         max-height: 300px;
         overflow-y: auto;
@@ -102,6 +105,7 @@
     </div>
     <details open>
       <summary>Works (<span id="works-count">0</span>)</summary>
+      <button id="export-bibtex" disabled>Export as BibTeX (0)</button>
       <ul id="works"></ul>
     </details>
     <div id="log" role="log" aria-label="Request log"></div>

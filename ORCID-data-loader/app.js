@@ -22,10 +22,13 @@ const el = {
   fetchChecked: document.getElementById('fetch-checked'),
   worksCount: document.getElementById('works-count'),
   works: document.getElementById('works'),
+  exportBibtex: document.getElementById('export-bibtex'),
   log: document.getElementById('log'),
 }
 
 let selectedRecord = null
+// The selected row's BibTeX entries, ready to export.
+let bibtexEntries = []
 let records = []
 let mappings = null
 let writeAccess = false
@@ -190,6 +193,49 @@ function workLink(work) {
     : null
 }
 
+// The BibTeX citations that ORCID has for these works. A work's citation is
+// optional, and can be in another format (RIS, formatted text...). Keys are
+// often repeated ("Smith_2020"), which BibTeX rejects, so repeats get a suffix.
+function bibtexCitations(works) {
+  const keys = new Set()
+  return works
+    .filter((work) => work.citation?.['citation-type'] === 'bibtex')
+    .map((work) => String(work.citation['citation-value'] ?? '').trim())
+    .filter(Boolean)
+    .map((entry) =>
+      entry.replace(
+        /^(@\w+\s*\{\s*)([^\s,={}]+)(?=\s*,)/,
+        (match, start, key) => {
+          let unique = key
+          // Keys are case-insensitive.
+          for (let n = 2; keys.has(unique.toLowerCase()); n++) {
+            unique = `${key}_${n}`
+          }
+          keys.add(unique.toLowerCase())
+          return start + unique
+        },
+      ),
+    )
+}
+
+// Downloads the selected row's BibTeX entries as a .bib file.
+function exportBibtex() {
+  const blob = new Blob([`${bibtexEntries.join('\n\n')}\n`], {
+    type: 'application/x-bibtex',
+  })
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(blob)
+  link.download = `${parseOrcid(selectedRecord?.[Orcid]) || 'works'}.bib`
+  link.click()
+  // Not revoked at once, which can cancel the download.
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+  const skipped = Number(el.worksCount.textContent) - bibtexEntries.length
+  log(
+    `Exported ${bibtexEntries.length} BibTeX entries` +
+      (skipped ? `, ${skipped} works without one left out` : ''),
+  )
+}
+
 // Lists the works of a stored WorksJson, newest first.
 function showWorks(json) {
   const parsed = parseJson(json)
@@ -198,6 +244,9 @@ function showWorks(json) {
   works.sort((a, b) => year(b).localeCompare(year(a)))
 
   el.worksCount.textContent = works.length
+  bibtexEntries = bibtexCitations(works)
+  el.exportBibtex.disabled = bibtexEntries.length === 0
+  el.exportBibtex.textContent = `Export as BibTeX (${bibtexEntries.length})`
   el.works.replaceChildren(
     ...works.map((work) => {
       const li = document.createElement('li')
@@ -233,6 +282,7 @@ function showRecord(row) {
 
 el.fetchRow.addEventListener('click', () => updateRecords([selectedRecord]))
 el.fetchChecked.addEventListener('click', () => updateRecords(checkedRecords()))
+el.exportBibtex.addEventListener('click', exportBibtex)
 
 // --- Grist -------------------------------------------------------------------
 
